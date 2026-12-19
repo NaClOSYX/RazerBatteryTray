@@ -4,6 +4,8 @@
 
 目前针对 **Razer Viper V4 Pro**（有线 `0x00E5` / 无线接收器 `0x00E6`）实现并已在真机验证。
 
+当前版本：**v1.0.0**
+
 ## 功能
 
 - **任务栏电量显示**：固定显示在任务栏托盘区左侧（通知区域图标旁），包含鼠标图标、电量百分比，充电时追加闪电标记。
@@ -100,3 +102,12 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe -nologo -optimize+ -targ
 ## 添加其它型号
 
 `RazerHid.cs` 顶部的 `KnownNames`、`PreferredTid` 以及 `WiredPid`/`ReceiverPid` 是按 Viper V4 Pro 写死的，其他型号需要按实际协议补充 PID、事务 ID 与指令参数。可先用 `tools/HidDump.exe`、`tools/Probe.exe` 探测设备接口与指令。
+
+## 更新日志
+
+### v1.0.0（2026-12-19）
+
+- 首个版本：任务栏显示雷蛇 Viper V4 Pro 电量、充电状态与连接方式
+- 右键菜单查看并修改 DPI（预设 + 自定义）与回报率
+- 低电量系统通知、修改失败通知、开机自启、单实例运行
+- 命令行 `--once` 读取一次电量

@@ -7,6 +7,16 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Razer 鼠标电量")]
+[assembly: System.Reflection.AssemblyProduct("RazerBatteryTray")]
+[assembly: System.Reflection.AssemblyDescription("Razer 鼠标电量任务栏控件")]
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion(AppInfo.Version)]
+
+static class AppInfo
+{
+    public const string Version = "1.0.0";
+}
 
 static class Native
 {
@@ -56,6 +66,9 @@ sealed class TrayContext : ApplicationContext
         startupItem = new ToolStripMenuItem("开机自启");
         exitItem = new ToolStripMenuItem("退出");
 
+        ToolStripMenuItem versionItem = new ToolStripMenuItem("版本 " + AppInfo.Version);
+        versionItem.Enabled = false;
+
         refreshItem.Click += delegate { TriggerPoll(); };
         startupItem.Click += OnStartupClick;
         exitItem.Click += delegate { ExitThread(); };
@@ -96,6 +109,8 @@ sealed class TrayContext : ApplicationContext
         menu.Items.Add(startupItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exitItem);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(versionItem);
         menu.Opening += delegate { SyncMenu(); TriggerPoll(); };
 
         widget = new TaskbarWidget();
