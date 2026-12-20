@@ -189,12 +189,16 @@ public sealed class TaskbarWidget : Form
     const int WS_EX_LAYERED = 0x00080000;
     const int WS_EX_TOOLWINDOW = 0x00000080;
     const int WS_EX_NOACTIVATE = 0x08000000;
+    const int WS_EX_TRANSPARENT = 0x00000020;
     static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
     const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040;
     const int SW_SHOWNOACTIVATE = 4, SW_HIDE = 0;
     const int SM_CXSCREEN = 0, SM_CYSCREEN = 1;
     const uint GW_HWNDPREV = 3;
     const int GWL_EXSTYLE = -20, WS_EX_TOPMOST = 0x0008;
+    const uint MONITOR_DEFAULTTONEAREST = 2;
+    const int DWMWA_CLOAKED = 14;
+    static readonly uint OwnPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
 
     [StructLayout(LayoutKind.Sequential)]
     struct POINT { public int X, Y; }
@@ -204,6 +208,9 @@ public sealed class TaskbarWidget : Form
     struct BLENDFUNCTION { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
     [StructLayout(LayoutKind.Sequential)]
     struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
+    delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize, IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
@@ -219,7 +226,14 @@ public sealed class TaskbarWidget : Form
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int cmd);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint flags);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO mi);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out int value, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int idx);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
@@ -232,6 +246,7 @@ public sealed class TaskbarWidget : Form
     Bitmap surface;
     bool dirty = true;
     bool shown;
+    IntPtr fsWindow;
     int curX, curY, curW, curH;
     float dpi = 1f;
 
@@ -306,7 +321,8 @@ public sealed class TaskbarWidget : Form
                 int th = tr.Bottom - tr.Top;
                 bool onScreen = tr.Bottom <= sh + 1 && tr.Top >= -1 && tr.Left >= -1 && tr.Right <= sw + 1 && th >= 16 && th <= 160;
                 bool bottomBar = tr.Top >= sh - 200;
-                if (onScreen && bottomBar && !ForegroundIsFullscreen())
+                bool lift;
+                if (onScreen && bottomBar && !IsFullscreenBlocking(tray, out lift))
                 {
                     RECT anchor = tr;
                     IntPtr notify = FindWindowEx(tray, IntPtr.Zero, "TrayNotifyWnd", null);
@@ -317,6 +333,7 @@ public sealed class TaskbarWidget : Form
                     x = anchor.Left - gap - curW;
                     y = tr.Top + (th - curH) / 2;
                     if (x < tr.Left) x = tr.Left;
+                    if (lift) y = tr.Top - curH - (int)Math.Round(6f * dpi);
                     visible = true;
                 }
             }
@@ -396,18 +413,134 @@ public sealed class TaskbarWidget : Form
         }
     }
 
-    bool ForegroundIsFullscreen()
+    // Windows re-raises the taskbar above a fullscreen window whenever it loses focus
+    // (e.g. a borderless-fullscreen game while another monitor's app is active), so keep
+    // hiding while the window that last held the foreground fullscreen still covers the
+    // taskbar's monitor; once it is minimized or stops covering, show the widget again.
+    bool IsFullscreenBlocking(IntPtr tray, out bool lift)
     {
+        lift = false;
         IntPtr fg = GetForegroundWindow();
-        if (fg == IntPtr.Zero || fg == Handle) return false;
+        if (CoversTrayMonitor(fg, tray))
+        {
+            fsWindow = fg;
+            return true;
+        }
+        // Show Desktop (Win+D) raises the desktop above every window instead of
+        // minimizing them, so the latched fullscreen window still looks covering: the
+        // desktop is what the user sees, show the widget and ignore the latch.
+        if (IsDesktopForeground(fg)) return false;
+        // The Start menu (Win) moves the taskbar into a system composition layer above
+        // every normal window (topmost included), so the widget cannot sit on the
+        // taskbar while Start is open; float it just above the taskbar instead.
+        if (IsStartForeground(fg))
+        {
+            lift = true;
+            return false;
+        }
+        if (fsWindow != IntPtr.Zero)
+        {
+            if (CoversTrayMonitor(fsWindow, tray)) return true;
+            fsWindow = IntPtr.Zero;
+        }
+        // Started while a fullscreen app was already in the background (never seen as
+        // foreground): mirror the taskbar itself, which sits below such a window.
+        return IsTrayBelowCoveringWindow(tray);
+    }
+
+    static bool IsDesktopForeground(IntPtr h)
+    {
+        if (h == IntPtr.Zero) return false;
         StringBuilder sb = new StringBuilder(64);
-        GetClassName(fg, sb, 64);
+        GetClassName(h, sb, 64);
         string cls = sb.ToString();
-        if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return false;
+        return cls == "Progman" || cls == "WorkerW";
+    }
+
+    static bool IsStartForeground(IntPtr h)
+    {
+        if (h == IntPtr.Zero) return false;
+        StringBuilder sb = new StringBuilder(64);
+        GetClassName(h, sb, 64);
+        if (sb.ToString() != "Windows.UI.Core.CoreWindow") return false;
+        uint pid;
+        GetWindowThreadProcessId(h, out pid);
+        return IsProcessName(pid, "SearchHost") || IsProcessName(pid, "StartMenuExperienceHost");
+    }
+
+    static bool IsProcessName(uint pid, string name)
+    {
+        try
+        {
+            using (System.Diagnostics.Process p = System.Diagnostics.Process.GetProcessById((int)pid))
+                return string.Equals(p.ProcessName, name, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    bool CoversTrayMonitor(IntPtr h, IntPtr tray)
+    {
+        if (h == IntPtr.Zero || h == Handle || !IsWindow(h) || !IsWindowVisible(h) || IsIconic(h)) return false;
+        if (IsShellSurface(h)) return false;
+        RECT m;
+        if (!TryGetTrayMonitor(tray, out m)) return false;
         RECT r;
-        if (!GetWindowRect(fg, out r)) return false;
-        int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
-        return r.Left <= 0 && r.Top <= 0 && r.Right >= sw && r.Bottom >= sh;
+        if (!GetWindowRect(h, out r) || !Covers(r, m)) return false;
+        int cloaked;
+        if (DwmGetWindowAttribute(h, DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 && cloaked != 0) return false;
+        return true;
+    }
+
+    bool IsTrayBelowCoveringWindow(IntPtr tray)
+    {
+        RECT m;
+        if (!TryGetTrayMonitor(tray, out m)) return false;
+        bool covered = false;
+        EnumWindows(delegate(IntPtr h, IntPtr l)
+        {
+            if (h == tray) return false;
+            if (h == Handle) return true;
+            if (!IsWindowVisible(h) || IsIconic(h)) return true;
+            uint pid;
+            GetWindowThreadProcessId(h, out pid);
+            if (pid == OwnPid) return true;
+            long ex = GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
+            // layered/tool/click-through windows are always-on overlays (e.g. NVIDIA GeForce Overlay), not apps
+            if ((ex & (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0) return true;
+            RECT r;
+            if (!GetWindowRect(h, out r) || !Covers(r, m)) return true;
+            if (IsShellSurface(h)) return true;
+            int cloaked;
+            if (DwmGetWindowAttribute(h, DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
+            covered = true;
+            return false;
+        }, IntPtr.Zero);
+        return covered;
+    }
+
+    static bool TryGetTrayMonitor(IntPtr tray, out RECT m)
+    {
+        m = new RECT();
+        IntPtr mon = MonitorFromWindow(tray, MONITOR_DEFAULTTONEAREST);
+        if (mon == IntPtr.Zero) return false;
+        MONITORINFO mi = new MONITORINFO();
+        mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+        if (!GetMonitorInfo(mon, ref mi)) return false;
+        m = mi.rcMonitor;
+        return true;
+    }
+
+    static bool Covers(RECT r, RECT m)
+    {
+        return r.Left <= m.Left && r.Top <= m.Top && r.Right >= m.Right && r.Bottom >= m.Bottom;
+    }
+
+    static bool IsShellSurface(IntPtr h)
+    {
+        StringBuilder sb = new StringBuilder(64);
+        GetClassName(h, sb, 64);
+        string cls = sb.ToString();
+        return cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd";
     }
 
     protected override void OnMouseEnter(EventArgs e)

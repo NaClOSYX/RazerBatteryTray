@@ -9,13 +9,13 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("Razer 鼠标电量")]
 [assembly: System.Reflection.AssemblyProduct("RazerBatteryTray")]
 [assembly: System.Reflection.AssemblyDescription("Razer 鼠标电量任务栏控件")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.1.0")]
 [assembly: System.Reflection.AssemblyInformationalVersion(AppInfo.Version)]
 
 static class AppInfo
 {
-    public const string Version = "1.0.0";
+    public const string Version = "1.0.1";
 }
 
 static class Native
