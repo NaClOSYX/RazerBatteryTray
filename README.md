@@ -4,7 +4,7 @@
 
 目前针对 **Razer Viper V4 Pro**（有线 `0x00E5` / 无线接收器 `0x00E6`）实现并已在真机验证。
 
-当前版本：**v1.0.1**
+当前版本：**v1.0.2**
 
 ## 功能
 
@@ -104,6 +104,10 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe -nologo -optimize+ -targ
 `RazerHid.cs` 顶部的 `KnownNames`、`PreferredTid` 以及 `WiredPid`/`ReceiverPid` 是按 Viper V4 Pro 写死的，其他型号需要按实际协议补充 PID、事务 ID 与指令参数。可先用 `tools/HidDump.exe`、`tools/Probe.exe` 探测设备接口与指令。
 
 ## 更新日志
+
+### v1.0.2（2026-12-20）
+
+- 调整按 Win 键打开开始菜单时的行为：开始菜单打开期间隐藏控件，关闭后立即恢复显示（不再临时悬浮在任务栏上方）
 
 ### v1.0.1（2026-12-20）
 

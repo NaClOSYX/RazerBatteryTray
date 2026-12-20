@@ -321,8 +321,7 @@ public sealed class TaskbarWidget : Form
                 int th = tr.Bottom - tr.Top;
                 bool onScreen = tr.Bottom <= sh + 1 && tr.Top >= -1 && tr.Left >= -1 && tr.Right <= sw + 1 && th >= 16 && th <= 160;
                 bool bottomBar = tr.Top >= sh - 200;
-                bool lift;
-                if (onScreen && bottomBar && !IsFullscreenBlocking(tray, out lift))
+                if (onScreen && bottomBar && !IsFullscreenBlocking(tray))
                 {
                     RECT anchor = tr;
                     IntPtr notify = FindWindowEx(tray, IntPtr.Zero, "TrayNotifyWnd", null);
@@ -333,7 +332,6 @@ public sealed class TaskbarWidget : Form
                     x = anchor.Left - gap - curW;
                     y = tr.Top + (th - curH) / 2;
                     if (x < tr.Left) x = tr.Left;
-                    if (lift) y = tr.Top - curH - (int)Math.Round(6f * dpi);
                     visible = true;
                 }
             }
@@ -417,9 +415,8 @@ public sealed class TaskbarWidget : Form
     // (e.g. a borderless-fullscreen game while another monitor's app is active), so keep
     // hiding while the window that last held the foreground fullscreen still covers the
     // taskbar's monitor; once it is minimized or stops covering, show the widget again.
-    bool IsFullscreenBlocking(IntPtr tray, out bool lift)
+    bool IsFullscreenBlocking(IntPtr tray)
     {
-        lift = false;
         IntPtr fg = GetForegroundWindow();
         if (CoversTrayMonitor(fg, tray))
         {
@@ -430,14 +427,10 @@ public sealed class TaskbarWidget : Form
         // minimizing them, so the latched fullscreen window still looks covering: the
         // desktop is what the user sees, show the widget and ignore the latch.
         if (IsDesktopForeground(fg)) return false;
-        // The Start menu (Win) moves the taskbar into a system composition layer above
-        // every normal window (topmost included), so the widget cannot sit on the
-        // taskbar while Start is open; float it just above the taskbar instead.
-        if (IsStartForeground(fg))
-        {
-            lift = true;
-            return false;
-        }
+        // The Start menu (Win) moves the taskbar into a system window band (6) above
+        // every normal window, so anything we draw at the taskbar spot ends up hidden
+        // behind it; hide the widget while Start is open and show it once it closes.
+        if (IsStartForeground(fg)) return true;
         if (fsWindow != IntPtr.Zero)
         {
             if (CoversTrayMonitor(fsWindow, tray)) return true;
